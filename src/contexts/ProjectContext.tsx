@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 
-interface Project {
+export interface Project {
   id: string;
   name: string;
   description?: string;
@@ -18,6 +18,7 @@ interface ProjectContextType {
   loadProjects: () => Promise<void>;
   createProject: (projectData: Omit<Project, 'id' | 'created_at' | 'updated_at'>) => Promise<Project | null>;
   updateProject: (projectId: string, projectData: Partial<Omit<Project, 'id' | 'created_at' | 'updated_at'>>) => Promise<Project | null>;
+  deleteProject: (projectId: string) => Promise<boolean>;
 }
 
 const ProjectContext = createContext<ProjectContextType | undefined>(undefined);
@@ -69,13 +70,31 @@ export function ProjectProvider({ children }: { children: React.ReactNode }) {
       return null;
     }
 
-    // Update the current project if it's the one being updated
     if (currentProject?.id === projectId) {
       setCurrentProject(data);
     }
 
     await loadProjects();
     return data;
+  };
+
+  const deleteProject = async (projectId: string) => {
+    const { error } = await supabase
+      .from('projects')
+      .delete()
+      .eq('id', projectId);
+
+    if (error) {
+      console.error('Error deleting project:', error);
+      return false;
+    }
+
+    if (currentProject?.id === projectId) {
+      setCurrentProject(null);
+    }
+
+    await loadProjects();
+    return true;
   };
 
   useEffect(() => {
@@ -91,6 +110,7 @@ export function ProjectProvider({ children }: { children: React.ReactNode }) {
         loadProjects,
         createProject,
         updateProject,
+        deleteProject,
       }}
     >
       {children}

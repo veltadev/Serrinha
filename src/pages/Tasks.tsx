@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useProject } from "@/contexts/ProjectContext";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -7,101 +7,89 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { 
   Plus, 
-  Calendar, 
-  User, 
-  Flag, 
-  MoreHorizontal,
-  CheckCircle2,
-  Clock,
-  AlertTriangle,
-  Circle,
-  LayoutGrid,
-  GanttChartSquare,
   Trash2,
-  Pencil,
   Check,
   ChevronsUpDown,
   Link as LinkIcon
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import GanttChart from "@/components/GanttChart";
+import { fetchProjectTasks, normalizeTask, Task } from "@/lib/projectTasks";
+import { addDays, differenceInCalendarDays, format } from "date-fns";
 
-interface Task {
-  id: string;
-  project_id: string;
+type TaskFormState = {
   title: string;
-  description?: string;
-  owner?: string;
-  status: 'BACKLOG' | 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'DONE';
-  start_date?: string;
-  due_date?: string;
-  completion_date?: string;
-  priority: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
-  category?: string;
-  depends_on?: string; // ID of the task this one depends on
-  created_at: string;
-  updated_at: string;
-}
-
-const statusColumns = [
-  { id: "BACKLOG", title: "Backlog", icon: Circle, color: "status-backlog" },
-  { id: "TODO", title: "To Do", icon: Clock, color: "status-todo" },
-  { id: "IN_PROGRESS", title: "In Progress", icon: Clock, color: "status-progress" },
-  { id: "BLOCKED", title: "Blocked", icon: AlertTriangle, color: "status-blocked" },
-  { id: "DONE", title: "Done", icon: CheckCircle2, color: "status-done" }
-];
-
-const getStatusColor = (status: string) => {
-  switch (status) {
-    case "DONE":
-      return "bg-status-done text-foreground";
-    case "IN_PROGRESS":
-      return "bg-status-progress text-foreground";
-    case "BLOCKED":
-      return "bg-status-blocked text-foreground";
-    case "TODO":
-      return "bg-status-todo text-foreground";
-    default:
-      return "bg-status-backlog text-foreground";
-  }
+  description: string;
+  owner: string;
+  category: string;
+  phase: string;
+  start_date: string;
+  due_date: string;
+  duration_days: number;
+  auto_schedule: boolean;
+  depends_on_ids: string[];
 };
 
-const getPriorityColor = (priority: string) => {
-  switch (priority) {
-    case "CRITICAL":
-      return "bg-priority-critical text-foreground";
-    case "HIGH":
-      return "bg-priority-high text-foreground";
-    case "MEDIUM":
-      return "bg-priority-medium text-foreground";
-    default:
-      return "bg-priority-low text-foreground";
-  }
+const createEmptyForm = (): TaskFormState => ({
+  title: "",
+  description: "",
+  owner: "",
+  category: "",
+  phase: "",
+  start_date: "",
+  due_date: "",
+  duration_days: 1,
+  auto_schedule: true,
+  depends_on_ids: [],
+});
+
+const formatDateInput = (date: Date) => format(date, "yyyy-MM-dd");
+
+const computeDueDateFromDuration = (startDate: string, durationDays: number) => {
+  if (!startDate || !durationDays) return "";
+  const safeDuration = Math.max(1, durationDays);
+  const start = new Date(startDate);
+  const end = addDays(start, safeDuration - 1);
+  return formatDateInput(end);
 };
 
-const getCategoryColor = (category: string) => {
-  switch (category) {
-    case "Licensing":
-      return "bg-blue-100 text-blue-800 border-blue-200";
-    case "Renovation":
-      return "bg-orange-100 text-orange-800 border-orange-200";
-    case "Water":
-      return "bg-cyan-100 text-cyan-800 border-cyan-200";
-    case "Operations":
-      return "bg-green-100 text-green-800 border-green-200";
-    default:
-      return "bg-gray-100 text-gray-800 border-gray-200";
-  }
+const computeDurationFromDates = (startDate: string, dueDate: string) => {
+  if (!startDate || !dueDate) return 1;
+  const diff = differenceInCalendarDays(new Date(dueDate), new Date(startDate));
+  return diff >= 0 ? diff + 1 : 1;
 };
+
+const computeStartFromDependencies = (dependencyIds: string[], allTasks: Task[]) => {
+  if (!dependencyIds.length) return "";
+
+  const dependentTasks = dependencyIds
+    .map((id) => allTasks.find((task) => task.id === id))
+    .filter((task): task is Task => Boolean(task && task.due_date));
+
+  if (!dependentTasks.length) return "";
+
+  const latestDueDate = dependentTasks.reduce((latest, task) => {
+    const dueDate = new Date(task.due_date!);
+    return dueDate > latest ? dueDate : latest;
+  }, new Date(dependentTasks[0].due_date!));
+
+  return formatDateInput(addDays(latestDueDate, 1));
+};
+
+const normalizeTask = (task: DbTask, dependencies: string[] = []): Task => ({
+  ...task,
+  phase: task.phase ?? undefined,
+  duration_days: task.duration_days ?? 1,
+  auto_schedule: task.auto_schedule ?? true,
+  depends_on_ids: dependencies,
+});
 
 export default function Tasks() {
   const { currentProject } = useProject();
@@ -116,66 +104,268 @@ export default function Tasks() {
   const [editCategoryOpen, setEditCategoryOpen] = useState(false);
   const [dependencyOpen, setDependencyOpen] = useState(false);
   const [editDependencyOpen, setEditDependencyOpen] = useState(false);
-  const [formData, setFormData] = useState({
-    title: "",
-    description: "",
-    owner: "",
-    priority: "MEDIUM" as const,
-    category: "",
-    start_date: "",
-    due_date: "",
-    depends_on: ""
-  });
+  const [formData, setFormData] = useState<TaskFormState>(createEmptyForm());
 
   // Get unique categories from all tasks
   const categories = Array.from(new Set(tasks.map(t => t.category).filter(Boolean))) as string[];
+  const phases = Array.from(new Set(tasks.map(t => t.phase).filter(Boolean))) as string[];
+  const selectedDependencies = formData.depends_on_ids.map((id) => {
+    const found = tasks.find((task) => task.id === id);
+    return {
+      id,
+      title: found?.title || "Unknown task"
+    };
+  });
   
   // Get available tasks for dependencies (exclude current task when editing)
   const availableTasksForDependency = tasks.filter(t => 
     editingTask ? t.id !== editingTask.id : true
   );
 
-  const loadTasks = async () => {
+  const resetForm = () => setFormData(createEmptyForm());
+
+  const applyAutoSchedule = (data: TaskFormState): TaskFormState => {
+    if (!data.auto_schedule) return data;
+    const autoStart = computeStartFromDependencies(data.depends_on_ids, tasks);
+    if (!autoStart) return data;
+    return {
+      ...data,
+      start_date: autoStart,
+      due_date: computeDueDateFromDuration(autoStart, data.duration_days),
+    };
+  };
+
+  const handleManualStartChange = (value: string) => {
+    setFormData((prev) => {
+      const next: TaskFormState = {
+        ...prev,
+        auto_schedule: false,
+        start_date: value,
+        due_date: value ? computeDueDateFromDuration(value, prev.duration_days) : "",
+      };
+      return next;
+    });
+  };
+
+  const handleManualDueChange = (value: string) => {
+    setFormData((prev) => {
+      const next: TaskFormState = {
+        ...prev,
+        auto_schedule: false,
+        due_date: value,
+      };
+      if (value && prev.start_date) {
+        next.duration_days = computeDurationFromDates(prev.start_date, value);
+      }
+      return next;
+    });
+  };
+
+  const handleDurationChange = (value: number) => {
+    setFormData((prev) => {
+      const safeDuration = Number.isNaN(value) ? prev.duration_days : Math.max(1, value);
+      const next: TaskFormState = {
+        ...prev,
+        duration_days: safeDuration,
+      };
+
+      if (prev.start_date) {
+        next.due_date = computeDueDateFromDuration(prev.start_date, safeDuration);
+      }
+
+      if (next.auto_schedule) {
+        return applyAutoSchedule(next);
+      }
+
+      return next;
+    });
+  };
+
+  const handleDependencyToggle = (dependencyId: string) => {
+    setFormData((prev) => {
+      const exists = prev.depends_on_ids.includes(dependencyId);
+      const updatedDeps = exists
+        ? prev.depends_on_ids.filter((id) => id !== dependencyId)
+        : [...prev.depends_on_ids, dependencyId];
+
+      let next: TaskFormState = {
+        ...prev,
+        depends_on_ids: updatedDeps,
+      };
+
+      if (next.auto_schedule) {
+        next = applyAutoSchedule(next);
+      }
+
+      return next;
+    });
+  };
+
+  const handleAutoScheduleToggle = (checked: boolean) => {
+    setFormData((prev) => {
+      let next: TaskFormState = {
+        ...prev,
+        auto_schedule: checked,
+      };
+
+      if (checked) {
+        next = applyAutoSchedule(next);
+      }
+
+      return next;
+    });
+  };
+
+  const clearDependencies = () => {
+    setFormData((prev) => ({
+      ...prev,
+      depends_on_ids: [],
+    }));
+  };
+
+  const buildDependencyGraph = (taskList: Task[]) => {
+    const graph = new Map<string, string[]>();
+    taskList.forEach((task) => {
+      task.depends_on_ids.forEach((parentId) => {
+        const dependents = graph.get(parentId) || [];
+        dependents.push(task.id);
+        graph.set(parentId, dependents);
+      });
+    });
+    return graph;
+  };
+
+  const updateDependentSchedules = async (sourceTaskId: string) => {
     if (!currentProject) return;
     
-    setLoading(true);
-    const { data, error } = await supabase
+    try {
+      const { tasks: latestTasks } = await fetchProjectTasks(currentProject.id);
+      const taskMap = new Map(latestTasks.map(task => [task.id, task]));
+      const dependencyGraph = buildDependencyGraph(latestTasks);
+      const queue = [...(dependencyGraph.get(sourceTaskId) || [])];
+      const visited = new Set<string>();
+
+      while (queue.length) {
+        const currentId = queue.shift()!;
+        if (visited.has(currentId)) continue;
+        visited.add(currentId);
+
+        const task = taskMap.get(currentId);
+        if (task && task.auto_schedule) {
+          const autoStart = computeStartFromDependencies(task.depends_on_ids, latestTasks);
+          if (autoStart) {
+            const autoDue = computeDueDateFromDuration(autoStart, task.duration_days);
+            if (task.start_date !== autoStart || task.due_date !== autoDue) {
+              const { error } = await supabase
       .from('tasks')
-      .select('*')
-      .eq('project_id', currentProject.id)
-      .order('created_at', { ascending: false });
+                .update({ start_date: autoStart, due_date: autoDue })
+                .eq('id', currentId);
 
     if (error) {
       toast({
-        title: "Error loading tasks",
+                  title: "Unable to reschedule linked task",
         description: error.message,
         variant: "destructive"
       });
       return;
     }
 
-    setTasks(data || []);
-    setLoading(false);
+              task.start_date = autoStart;
+              task.due_date = autoDue;
+            }
+          }
+        }
+
+        const nextLevel = dependencyGraph.get(currentId);
+        if (nextLevel?.length) {
+          queue.push(...nextLevel);
+        }
+      }
+
+      await loadTasks();
+    } catch (error) {
+      toast({
+        title: "Unable to update linked tasks",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "destructive"
+      });
+    }
   };
+
+  const syncTaskDependencies = async (taskId: string, dependencyIds: string[]) => {
+    const { error: deleteError } = await supabase
+      .from('task_dependencies')
+      .delete()
+      .eq('task_id', taskId);
+
+    if (deleteError) {
+      throw deleteError;
+    }
+
+    const uniqueDependencies = Array.from(new Set(dependencyIds));
+    if (!uniqueDependencies.length) return;
+
+    const { error: insertError } = await supabase
+      .from('task_dependencies')
+      .insert(
+        uniqueDependencies.map(dependsOnId => ({
+          task_id: taskId,
+          depends_on_id: dependsOnId
+        }))
+      );
+
+    if (insertError) {
+      throw insertError;
+    }
+  };
+
+  const loadTasks = useCallback(async () => {
+    if (!currentProject) return;
+
+    setLoading(true);
+    try {
+      const { tasks: fetchedTasks, dependencyError } = await fetchProjectTasks(currentProject.id);
+      if (dependencyError) {
+        toast({
+          title: "Partial data loaded",
+          description: dependencyError,
+          variant: "destructive"
+        });
+      }
+      setTasks(fetchedTasks);
+    } catch (error) {
+      const description = error instanceof Error ? error.message : "Please try again.";
+      toast({
+        title: "Error loading tasks",
+        description,
+        variant: "destructive"
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [currentProject, toast]);
 
   const createTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentProject || !formData.title.trim()) return;
 
-    const { data, error } = await supabase
-      .from('tasks')
-      .insert([{
+    const payload = {
         project_id: currentProject.id,
-        title: formData.title,
+      title: formData.title.trim(),
         description: formData.description || null,
         owner: formData.owner || null,
-        priority: formData.priority,
         category: formData.category || null,
+      phase: formData.phase || null,
         start_date: formData.start_date || null,
         due_date: formData.due_date || null,
-        depends_on: formData.depends_on || null,
-        status: 'TODO'
-      }])
+      duration_days: formData.duration_days,
+      auto_schedule: formData.auto_schedule,
+      status: 'TODO' as const
+    };
+
+    const { data, error } = await supabase
+      .from('tasks')
+      .insert([payload])
       .select()
       .single();
 
@@ -188,18 +378,26 @@ export default function Tasks() {
       return;
     }
 
-    setTasks([data, ...tasks]);
+    try {
+      await syncTaskDependencies(data.id, formData.depends_on_ids);
+    } catch (dependencyError) {
+      const message = dependencyError instanceof Error
+        ? dependencyError.message
+        : "Failed to link task dependencies.";
+      toast({
+        title: "Task created with warnings",
+        description: message,
+        variant: "destructive"
+      });
+      await loadTasks();
+      setIsDialogOpen(false);
+      resetForm();
+      return;
+    }
+
+    setTasks([normalizeTask(data, formData.depends_on_ids), ...tasks]);
     setIsDialogOpen(false);
-    setFormData({
-      title: "",
-      description: "",
-      owner: "",
-      priority: "MEDIUM",
-      category: "",
-      start_date: "",
-      due_date: "",
-      depends_on: ""
-    });
+    resetForm();
 
     toast({
       title: "Task created",
@@ -207,29 +405,10 @@ export default function Tasks() {
     });
   };
 
-  const updateTaskStatus = async (taskId: string, newStatus: Task['status']) => {
-    const { error } = await supabase
-      .from('tasks')
-      .update({ status: newStatus })
-      .eq('id', taskId);
-
-    if (error) {
-      toast({
-        title: "Error updating task",
-        description: error.message,
-        variant: "destructive"
-      });
-      return;
-    }
-
-    setTasks(tasks.map(task => 
-      task.id === taskId ? { ...task, status: newStatus } : task
-    ));
-  };
-
   const updateTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingTask) return;
+    const targetTaskId = editingTask.id;
 
     const { data, error } = await supabase
       .from('tasks')
@@ -237,11 +416,12 @@ export default function Tasks() {
         title: formData.title,
         description: formData.description || null,
         owner: formData.owner || null,
-        priority: formData.priority,
         category: formData.category || null,
+        phase: formData.phase || null,
         start_date: formData.start_date || null,
         due_date: formData.due_date || null,
-        depends_on: formData.depends_on || null,
+        duration_days: formData.duration_days,
+        auto_schedule: formData.auto_schedule,
       })
       .eq('id', editingTask.id)
       .select()
@@ -256,19 +436,30 @@ export default function Tasks() {
       return;
     }
 
-    setTasks(tasks.map(task => task.id === editingTask.id ? data : task));
+    try {
+      await syncTaskDependencies(editingTask.id, formData.depends_on_ids);
+    } catch (dependencyError) {
+      const message = dependencyError instanceof Error
+        ? dependencyError.message
+        : "Failed to update task dependencies.";
+      toast({
+        title: "Task updated with warnings",
+        description: message,
+        variant: "destructive"
+      });
+      await loadTasks();
     setIsEditDialogOpen(false);
     setEditingTask(null);
-    setFormData({
-      title: "",
-      description: "",
-      owner: "",
-      priority: "MEDIUM",
-      category: "",
-      start_date: "",
-      due_date: "",
-      depends_on: ""
-    });
+      resetForm();
+      return;
+    }
+
+    setTasks(tasks.map(task => task.id === editingTask.id ? normalizeTask(data, formData.depends_on_ids) : task));
+    setIsEditDialogOpen(false);
+    setEditingTask(null);
+    resetForm();
+
+    await updateDependentSchedules(targetTaskId);
 
     toast({
       title: "Task updated",
@@ -294,6 +485,7 @@ export default function Tasks() {
     setTasks(tasks.filter(task => task.id !== taskId));
     setIsEditDialogOpen(false);
     setEditingTask(null);
+    resetForm();
 
     toast({
       title: "Task deleted",
@@ -307,22 +499,20 @@ export default function Tasks() {
       title: task.title,
       description: task.description || "",
       owner: task.owner || "",
-      priority: task.priority,
       category: task.category || "",
+      phase: task.phase || "",
       start_date: task.start_date || "",
       due_date: task.due_date || "",
-      depends_on: task.depends_on || ""
+      duration_days: task.duration_days || 1,
+      auto_schedule: task.auto_schedule,
+      depends_on_ids: task.depends_on_ids || []
     });
     setIsEditDialogOpen(true);
   };
 
   useEffect(() => {
     loadTasks();
-  }, [currentProject]);
-
-  const getTasksByStatus = (status: string) => {
-    return tasks.filter(task => task.status === status);
-  };
+  }, [loadTasks]);
 
   if (!currentProject) {
     return (
@@ -340,13 +530,21 @@ export default function Tasks() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="space-y-2">
-          <h1 className="text-3xl font-bold text-foreground">Task Management</h1>
+          <h1 className="text-3xl font-bold text-foreground">{currentProject.name} Task Planner</h1>
           <p className="text-muted-foreground">
-            Track and manage all project tasks across different categories
+            Capture work items, dependencies, and schedules. View the full Gantt timeline from the Timeline tab.
           </p>
         </div>
         
-        <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
+        <Dialog
+          open={isDialogOpen}
+          onOpenChange={(open) => {
+            setIsDialogOpen(open);
+            if (!open) {
+              resetForm();
+            }
+          }}
+        >
           <DialogTrigger asChild>
             <Button className="shadow-soft">
               <Plus className="mr-2 h-4 w-4" />
@@ -442,25 +640,35 @@ export default function Tasks() {
                     </PopoverContent>
                   </Popover>
                 </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="priority">Priority</Label>
-                  <Select 
-                    value={formData.priority} 
-                    onValueChange={(value: any) => setFormData({ ...formData, priority: value })}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Select priority" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="LOW">Low</SelectItem>
-                      <SelectItem value="MEDIUM">Medium</SelectItem>
-                      <SelectItem value="HIGH">High</SelectItem>
-                      <SelectItem value="CRITICAL">Critical</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
               </div>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid gap-2">
+                  <Label htmlFor="phase">Phase</Label>
+                  <Input
+                    id="phase"
+                    placeholder="e.g., Concept, Construction..."
+                    value={formData.phase}
+                    onChange={(e) => setFormData({ ...formData, phase: e.target.value })}
+                  />
+                  {phases.length > 0 && (
+                    <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
+                      <span>Suggestions:</span>
+                      {phases.map((phase) => (
+                        <button
+                          key={phase}
+                          type="button"
+                          className={cn(
+                            "rounded-full border border-border/70 px-2 py-0.5 text-[10px] uppercase tracking-wide",
+                            formData.phase === phase && "bg-secondary/40 text-foreground"
+                          )}
+                          onClick={() => setFormData({ ...formData, phase })}
+                        >
+                          {phase}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 <div className="grid gap-2">
                   <Label htmlFor="owner">Owner</Label>
                   <Input 
@@ -470,28 +678,52 @@ export default function Tasks() {
                     onChange={(e) => setFormData({ ...formData, owner: e.target.value })}
                   />
                 </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="dueDate">Due Date</Label>
-                  <Input 
-                    id="dueDate" 
-                    type="date"
-                    value={formData.due_date}
-                    onChange={(e) => setFormData({ ...formData, due_date: e.target.value })}
-                  />
-                </div>
               </div>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="grid gap-2">
                   <Label htmlFor="startDate">Start Date</Label>
                   <Input 
                     id="startDate" 
                     type="date"
                     value={formData.start_date}
-                    onChange={(e) => setFormData({ ...formData, start_date: e.target.value })}
+                    onChange={(e) => handleManualStartChange(e.target.value)}
                   />
                 </div>
                 <div className="grid gap-2">
-                  <Label>Depends On Task</Label>
+                  <Label htmlFor="duration">Duration (days)</Label>
+                  <Input
+                    id="duration"
+                    type="number"
+                    min={1}
+                    value={formData.duration_days}
+                    onChange={(e) => handleDurationChange(parseInt(e.target.value, 10))}
+                  />
+              </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="dueDate">End Date</Label>
+                  <Input 
+                    id="dueDate" 
+                    type="date"
+                    value={formData.due_date}
+                    onChange={(e) => handleManualDueChange(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-between rounded-xl border border-border bg-muted/40 p-4">
+                <div>
+                  <p className="font-medium text-sm">Auto-schedule from predecessors</p>
+                  <p className="text-xs text-muted-foreground">
+                    When enabled, start/end dates follow the latest predecessor.
+                  </p>
+                </div>
+                <Switch
+                  id="autoScheduleCreate"
+                  checked={formData.auto_schedule}
+                  onCheckedChange={handleAutoScheduleToggle}
+                  />
+                </div>
+                <div className="grid gap-2">
+                <Label>Predecessor Tasks</Label>
                   <Popover open={dependencyOpen} onOpenChange={setDependencyOpen}>
                     <PopoverTrigger asChild>
                       <Button
@@ -500,9 +732,9 @@ export default function Tasks() {
                         aria-expanded={dependencyOpen}
                         className="justify-between w-full"
                       >
-                        {formData.depends_on 
-                          ? tasks.find(t => t.id === formData.depends_on)?.title 
-                          : "No dependency"}
+                      {formData.depends_on_ids.length > 0 
+                        ? `${formData.depends_on_ids.length} selected`
+                        : "No predecessors"}
                         <LinkIcon className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                       </Button>
                     </PopoverTrigger>
@@ -511,43 +743,43 @@ export default function Tasks() {
                         <CommandInput placeholder="Search tasks..." />
                         <CommandList>
                           <CommandEmpty>No tasks found.</CommandEmpty>
-                          <CommandGroup>
+                        <CommandGroup heading="Options">
                             <CommandItem
-                              value="none"
+                            value="clear"
                               onSelect={() => {
-                                setFormData({ ...formData, depends_on: "" });
+                              clearDependencies();
                                 setDependencyOpen(false);
                               }}
                             >
                               <Check
                                 className={cn(
                                   "mr-2 h-4 w-4",
-                                  !formData.depends_on ? "opacity-100" : "opacity-0"
+                                formData.depends_on_ids.length === 0 ? "opacity-100" : "opacity-0"
                                 )}
                               />
-                              No dependency
+                            Clear all
                             </CommandItem>
+                        </CommandGroup>
+                        <CommandGroup heading="Tasks">
                             {availableTasksForDependency.map((task) => (
                               <CommandItem
                                 key={task.id}
                                 value={task.title}
-                                onSelect={() => {
-                                  setFormData({ ...formData, depends_on: task.id });
-                                  setDependencyOpen(false);
-                                }}
+                              onSelect={() => handleDependencyToggle(task.id)}
                               >
                                 <Check
                                   className={cn(
                                     "mr-2 h-4 w-4",
-                                    formData.depends_on === task.id ? "opacity-100" : "opacity-0"
+                                  formData.depends_on_ids.includes(task.id) ? "opacity-100" : "opacity-0"
                                   )}
                                 />
                                 <div className="flex flex-col">
                                   <span>{task.title}</span>
-                                  <span className="text-xs text-muted-foreground">
-                                    {task.category && `${task.category} • `}
-                                    {task.status}
-                                  </span>
+                                  {task.category && (
+                                    <span className="text-xs text-muted-foreground">
+                                      {task.category}
+                                    </span>
+                                  )}
                                 </div>
                               </CommandItem>
                             ))}
@@ -556,7 +788,15 @@ export default function Tasks() {
                       </Command>
                     </PopoverContent>
                   </Popover>
+                {selectedDependencies.length > 0 && (
+                  <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
+                    {selectedDependencies.map((dependency) => (
+                      <Badge key={dependency.id} variant="outline">
+                        {dependency.title}
+                      </Badge>
+                    ))}
                 </div>
+                )}
               </div>
               <div className="flex justify-end space-x-2 pt-4">
                 <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)}>
@@ -571,7 +811,17 @@ export default function Tasks() {
         </Dialog>
 
         {/* Edit Task Dialog */}
-        <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
+        <Dialog
+          open={isEditDialogOpen}
+          onOpenChange={(open) => {
+            setIsEditDialogOpen(open);
+            if (!open) {
+              setEditingTask(null);
+              setIsDeleteDialogOpen(false);
+              resetForm();
+            }
+          }}
+        >
           <DialogContent className="sm:max-w-[600px]">
             <DialogHeader>
               <DialogTitle>Edit Task</DialogTitle>
@@ -661,25 +911,35 @@ export default function Tasks() {
                     </PopoverContent>
                   </Popover>
                 </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="edit-priority">Priority</Label>
-                  <Select 
-                    value={formData.priority} 
-                    onValueChange={(value: any) => setFormData({ ...formData, priority: value })}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Select priority" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="LOW">Low</SelectItem>
-                      <SelectItem value="MEDIUM">Medium</SelectItem>
-                      <SelectItem value="HIGH">High</SelectItem>
-                      <SelectItem value="CRITICAL">Critical</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
               </div>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid gap-2">
+                  <Label htmlFor="edit-phase">Phase</Label>
+                  <Input
+                    id="edit-phase"
+                    placeholder="Phase label"
+                    value={formData.phase}
+                    onChange={(e) => setFormData({ ...formData, phase: e.target.value })}
+                  />
+                  {phases.length > 0 && (
+                    <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
+                      <span>Suggestions:</span>
+                      {phases.map((phase) => (
+                        <button
+                          key={phase}
+                          type="button"
+                          className={cn(
+                            "rounded-full border border-border/70 px-2 py-0.5 text-[10px] uppercase tracking-wide",
+                            formData.phase === phase && "bg-secondary/40 text-foreground"
+                          )}
+                          onClick={() => setFormData({ ...formData, phase })}
+                        >
+                          {phase}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 <div className="grid gap-2">
                   <Label htmlFor="edit-owner">Owner</Label>
                   <Input 
@@ -689,28 +949,52 @@ export default function Tasks() {
                     onChange={(e) => setFormData({ ...formData, owner: e.target.value })}
                   />
                 </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="edit-dueDate">Due Date</Label>
-                  <Input 
-                    id="edit-dueDate" 
-                    type="date"
-                    value={formData.due_date}
-                    onChange={(e) => setFormData({ ...formData, due_date: e.target.value })}
-                  />
-                </div>
               </div>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="grid gap-2">
                   <Label htmlFor="edit-startDate">Start Date</Label>
                   <Input 
                     id="edit-startDate" 
                     type="date"
                     value={formData.start_date}
-                    onChange={(e) => setFormData({ ...formData, start_date: e.target.value })}
+                    onChange={(e) => handleManualStartChange(e.target.value)}
                   />
                 </div>
                 <div className="grid gap-2">
-                  <Label>Depends On Task</Label>
+                  <Label htmlFor="edit-duration">Duration (days)</Label>
+                  <Input
+                    id="edit-duration"
+                    type="number"
+                    min={1}
+                    value={formData.duration_days}
+                    onChange={(e) => handleDurationChange(parseInt(e.target.value, 10))}
+                  />
+              </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="edit-dueDate">End Date</Label>
+                  <Input 
+                    id="edit-dueDate" 
+                    type="date"
+                    value={formData.due_date}
+                    onChange={(e) => handleManualDueChange(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-between rounded-xl border border-border bg-muted/40 p-4">
+                <div>
+                  <p className="font-medium text-sm">Auto-schedule from predecessors</p>
+                  <p className="text-xs text-muted-foreground">
+                    Toggle off to manually override start or end dates.
+                  </p>
+                </div>
+                <Switch
+                  id="autoScheduleEdit"
+                  checked={formData.auto_schedule}
+                  onCheckedChange={handleAutoScheduleToggle}
+                  />
+                </div>
+                <div className="grid gap-2">
+                <Label>Predecessor Tasks</Label>
                   <Popover open={editDependencyOpen} onOpenChange={setEditDependencyOpen}>
                     <PopoverTrigger asChild>
                       <Button
@@ -719,9 +1003,9 @@ export default function Tasks() {
                         aria-expanded={editDependencyOpen}
                         className="justify-between w-full"
                       >
-                        {formData.depends_on 
-                          ? tasks.find(t => t.id === formData.depends_on)?.title 
-                          : "No dependency"}
+                      {formData.depends_on_ids.length > 0 
+                        ? `${formData.depends_on_ids.length} selected`
+                        : "No predecessors"}
                         <LinkIcon className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                       </Button>
                     </PopoverTrigger>
@@ -730,43 +1014,43 @@ export default function Tasks() {
                         <CommandInput placeholder="Search tasks..." />
                         <CommandList>
                           <CommandEmpty>No tasks found.</CommandEmpty>
-                          <CommandGroup>
+                        <CommandGroup heading="Options">
                             <CommandItem
-                              value="none"
+                            value="clear"
                               onSelect={() => {
-                                setFormData({ ...formData, depends_on: "" });
+                              clearDependencies();
                                 setEditDependencyOpen(false);
                               }}
                             >
                               <Check
                                 className={cn(
                                   "mr-2 h-4 w-4",
-                                  !formData.depends_on ? "opacity-100" : "opacity-0"
+                                formData.depends_on_ids.length === 0 ? "opacity-100" : "opacity-0"
                                 )}
                               />
-                              No dependency
+                            Clear all
                             </CommandItem>
+                        </CommandGroup>
+                        <CommandGroup heading="Tasks">
                             {availableTasksForDependency.map((task) => (
                               <CommandItem
                                 key={task.id}
                                 value={task.title}
-                                onSelect={() => {
-                                  setFormData({ ...formData, depends_on: task.id });
-                                  setEditDependencyOpen(false);
-                                }}
+                              onSelect={() => handleDependencyToggle(task.id)}
                               >
                                 <Check
                                   className={cn(
                                     "mr-2 h-4 w-4",
-                                    formData.depends_on === task.id ? "opacity-100" : "opacity-0"
+                                  formData.depends_on_ids.includes(task.id) ? "opacity-100" : "opacity-0"
                                   )}
                                 />
                                 <div className="flex flex-col">
                                   <span>{task.title}</span>
+                                {task.category && (
                                   <span className="text-xs text-muted-foreground">
-                                    {task.category && `${task.category} • `}
-                                    {task.status}
+                                    {task.category}
                                   </span>
+                                )}
                                 </div>
                               </CommandItem>
                             ))}
@@ -775,7 +1059,15 @@ export default function Tasks() {
                       </Command>
                     </PopoverContent>
                   </Popover>
+                {selectedDependencies.length > 0 && (
+                  <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
+                    {selectedDependencies.map((dependency) => (
+                      <Badge key={dependency.id} variant="outline">
+                        {dependency.title}
+                      </Badge>
+                    ))}
                 </div>
+                )}
               </div>
               <div className="flex justify-between pt-4">
                 <Button 
@@ -825,137 +1117,82 @@ export default function Tasks() {
         </AlertDialog>
       </div>
 
-      {/* Task Statistics */}
-      <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
-        {statusColumns.map((column) => {
-          const Icon = column.icon;
-          const count = getTasksByStatus(column.id).length;
-          return (
-            <Card key={column.id} className="shadow-soft border-border bg-card/80 backdrop-blur-sm">
-              <CardContent className="p-4">
-                <div className="flex items-center space-x-2">
-                  <Icon className="h-4 w-4 text-muted-foreground" />
-                  <span className="font-medium text-sm">{column.title}</span>
-                </div>
-                <div className="text-2xl font-bold mt-2">{count}</div>
-              </CardContent>
-            </Card>
-          );
-        })}
-      </div>
-
-      {/* View Tabs - Kanban and Gantt */}
-      <Tabs defaultValue="kanban" className="space-y-6">
-        <TabsList className="grid w-full max-w-md mx-auto grid-cols-2">
-          <TabsTrigger value="kanban" className="flex items-center gap-2">
-            <LayoutGrid className="h-4 w-4" />
-            Kanban Board
-          </TabsTrigger>
-          <TabsTrigger value="gantt" className="flex items-center gap-2">
-            <GanttChartSquare className="h-4 w-4" />
-            Gantt Chart
-          </TabsTrigger>
-        </TabsList>
-
-        {/* Kanban Board View */}
-        <TabsContent value="kanban" className="mt-6">
-          <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 min-h-[600px]">
-            {statusColumns.map((column) => {
-              const Icon = column.icon;
-              const columnTasks = getTasksByStatus(column.id);
-              
-              return (
-                <div key={column.id} className="space-y-4">
-                  <div className="flex items-center space-x-2 sticky top-0 bg-background/80 backdrop-blur-sm p-2 rounded-lg border border-border">
-                    <Icon className="h-4 w-4 text-muted-foreground" />
-                    <h3 className="font-semibold text-sm">{column.title}</h3>
-                    <Badge variant="secondary" className="ml-auto">
-                      {columnTasks.length}
-                    </Badge>
-                  </div>
-                  
-                  <div className="space-y-3">
-                    {columnTasks.map((task) => (
-                      <Card 
-                        key={task.id} 
-                        className="shadow-soft border-border bg-card/90 backdrop-blur-sm hover:shadow-strong transition-all cursor-pointer group"
-                        onClick={() => openEditDialog(task)}
-                      >
-                        <CardContent className="p-4 space-y-3">
-                          <div className="flex items-start justify-between">
-                            <div className="flex items-center gap-2 flex-1">
-                              <h4 className="font-medium text-sm leading-tight">{task.title}</h4>
-                              <Pencil className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
-                            </div>
-                            <Select
-                              value={task.status}
-                              onValueChange={(value: any) => updateTaskStatus(task.id, value)}
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <SelectTrigger className="h-6 w-20 text-xs">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {statusColumns.map((status) => (
-                                  <SelectItem key={status.id} value={status.id}>
-                                    {status.title}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </div>
-                          
-                          {task.description && (
-                            <p className="text-xs text-muted-foreground line-clamp-2">
-                              {task.description}
-                            </p>
-                          )}
-                          
-                          <div className="flex flex-wrap gap-1">
-                            {task.category && (
-                              <Badge className={getCategoryColor(task.category)} variant="outline">
-                                {task.category}
-                              </Badge>
-                            )}
-                            <Badge className={getPriorityColor(task.priority)} variant="secondary">
-                              {task.priority}
+      {loading ? (
+        <Card className="shadow-soft border-border bg-card/80 backdrop-blur-sm">
+          <CardContent className="py-12 text-center text-muted-foreground">
+            Loading tasks...
+          </CardContent>
+        </Card>
+      ) : (
+        <>
+          <Card className="shadow-soft border-border bg-card/80 backdrop-blur-sm">
+            <CardHeader>
+              <CardTitle>Task List</CardTitle>
+              <CardDescription>
+                Click any task to edit details or update scheduling information.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {tasks.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No tasks yet. Use “Add Task” to create your first item and include start/due dates so it appears on the Gantt chart.
+                </p>
+              ) : (
+                tasks.map((task) => (
+                  <button
+                    key={task.id}
+                    type="button"
+                    onClick={() => openEditDialog(task)}
+                    className="w-full rounded-xl border border-border bg-card/70 p-4 text-left hover:bg-secondary/40 transition flex flex-col gap-2"
+                  >
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <p className="font-medium text-sm text-foreground">{task.title}</p>
+                        {task.description && (
+                          <p className="text-xs text-muted-foreground line-clamp-2">{task.description}</p>
+                        )}
+                      </div>
+                      <div className="text-right text-xs text-muted-foreground">
+                        {task.start_date && (
+                          <p>Start: {new Date(task.start_date).toLocaleDateString()}</p>
+                        )}
+                        {task.due_date && (
+                          <p>Due: {new Date(task.due_date).toLocaleDateString()}</p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
+                      {task.category && (
+                        <Badge variant="outline">
+                          {task.category}
+                        </Badge>
+                      )}
+                      {task.phase && (
+                        <Badge variant="outline">
+                          {task.phase}
+                        </Badge>
+                      )}
+                      {task.owner && <span>Owner: {task.owner}</span>}
+                      <span>Duration: {task.duration_days}d</span>
+                      {task.depends_on_ids.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span>Depends on:</span>
+                          {task.depends_on_ids.map((id) => (
+                            <Badge key={id} variant="outline">
+                              {tasks.find(t => t.id === id)?.title || "Task"}
                             </Badge>
-                            {task.depends_on && (
-                              <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200">
-                                <LinkIcon className="h-3 w-3 mr-1" />
-                                Depends on: {tasks.find(t => t.id === task.depends_on)?.title?.substring(0, 15) || 'Task'}
-                                {(tasks.find(t => t.id === task.depends_on)?.title?.length || 0) > 15 && '...'}
-                              </Badge>
-                            )}
-                          </div>
-                          
-                          <div className="flex items-center justify-between text-xs text-muted-foreground">
-                            <div className="flex items-center space-x-1">
-                              <User className="h-3 w-3" />
-                              <span>{task.owner || "Unassigned"}</span>
-                            </div>
-                            {task.due_date && (
-                              <div className="flex items-center space-x-1">
-                                <Calendar className="h-3 w-3" />
-                                <span>{new Date(task.due_date).toLocaleDateString()}</span>
-                              </div>
-                            )}
-                          </div>
-                        </CardContent>
-                      </Card>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </TabsContent>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                ))
+              )}
+            </CardContent>
+          </Card>
 
-        {/* Gantt Chart View */}
-        <TabsContent value="gantt" className="mt-6">
-          <GanttChart tasks={tasks} onTaskClick={openEditDialog} />
-        </TabsContent>
-      </Tabs>
+        </>
+      )}
     </div>
   );
 }

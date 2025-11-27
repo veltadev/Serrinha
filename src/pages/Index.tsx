@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useProject } from "@/contexts/ProjectContext";
+import { useProject, type Project } from "@/contexts/ProjectContext";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,17 +29,17 @@ const Index = () => {
       setCurrentProject(project);
       setIsDialogOpen(false);
       setFormData({ name: "", description: "", start_date: "", target_date: "" });
-      navigate("/dashboard");
+      navigate("/tasks");
     }
   };
 
-  const handleSelectProject = (project: any) => {
+  const handleSelectProject = (project: Project) => {
     setCurrentProject(project);
-    navigate("/dashboard");
+    navigate("/tasks");
   };
 
   if (currentProject) {
-    navigate("/dashboard");
+    navigate("/tasks");
     return null;
   }
 
@@ -49,11 +49,17 @@ const Index = () => {
         {/* Header */}
         <div className="text-center space-y-4">
           <h1 className="text-4xl font-bold bg-gradient-earth bg-clip-text text-transparent">
-            🌿 Farm Project Manager
+            🌿 Serrinha Manager
           </h1>
-          <p className="text-xl text-muted-foreground">
-            Manage your farm development projects with ease
-          </p>
+        </div>
+
+        <div className="relative overflow-hidden rounded-3xl border border-border shadow-hero bg-card/60">
+          <img
+            src="/serrinha-hero.jpg"
+            alt="Aerial view of the Serrinha property surrounded by olive groves"
+            className="w-full h-[420px] object-cover"
+            loading="lazy"
+          />
         </div>
 
         {/* Create Project Section */}
@@ -69,7 +75,7 @@ const Index = () => {
               <DialogHeader>
                 <DialogTitle>Create New Project</DialogTitle>
                 <DialogDescription>
-                  Set up a new farm development project to start tracking tasks, milestones, and progress.
+                  Set up a new Serrinha initiative to start planning tasks on a Gantt chart.
                 </DialogDescription>
               </DialogHeader>
               <form onSubmit={handleCreateProject} className="space-y-4">
@@ -77,7 +83,7 @@ const Index = () => {
                   <Label htmlFor="name">Project Name</Label>
                   <Input
                     id="name"
-                    placeholder="e.g., Serrinha Farm Development"
+                    placeholder="e.g., Serrinha Irrigation Upgrade"
                     value={formData.name}
                     onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                     required
@@ -170,10 +176,9 @@ const Index = () => {
             <CardContent className="text-center py-8">
               <FolderOpen className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
               <h3 className="text-lg font-semibold mb-2">No Projects Yet</h3>
-              <p className="text-muted-foreground mb-4">
-                Create your first farm development project to get started with task management, 
-                milestone tracking, and budget planning.
-              </p>
+                <p className="text-muted-foreground mb-4">
+                  Create your first Serrinha project to start adding tasks and visualizing them on the Gantt chart.
+                </p>
             </CardContent>
           </Card>
         )}

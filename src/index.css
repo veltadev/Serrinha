@@ -52,7 +52,7 @@ All colors MUST be HSL.
     --priority-high: 30 85% 55%;
     --priority-critical: 0 75% 55%;
 
-    /* Farm gradients */
+    /* Serrinha gradients */
     --gradient-earth: linear-gradient(135deg, hsl(45 65% 45%), hsl(84 65% 35%));
     --gradient-sky: linear-gradient(180deg, hsl(210 50% 85%), hsl(48 20% 98%));
     --gradient-field: linear-gradient(90deg, hsl(84 45% 55%), hsl(120 35% 45%));

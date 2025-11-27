@@ -7,7 +7,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { useProject } from "@/contexts/ProjectContext";
-import { ArrowLeft, Settings } from "lucide-react";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
+import { ArrowLeft, Settings, Trash2 } from "lucide-react";
 import { z } from "zod";
 
 const projectSchema = z.object({
@@ -18,7 +19,7 @@ const projectSchema = z.object({
 });
 
 export default function ProjectSettings() {
-  const { currentProject, updateProject } = useProject();
+  const { currentProject, updateProject, deleteProject } = useProject();
   const { toast } = useToast();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
@@ -75,7 +76,7 @@ export default function ProjectSettings() {
           title: "Success",
           description: "Project settings updated successfully",
         });
-        navigate("/dashboard");
+        navigate("/tasks");
       } else {
         toast({
           title: "Error",
@@ -111,6 +112,29 @@ export default function ProjectSettings() {
     }
   };
 
+  const handleDelete = async () => {
+    if (!currentProject) return;
+    setLoading(true);
+    try {
+      const success = await deleteProject(currentProject.id);
+      if (success) {
+        toast({
+          title: "Project deleted",
+          description: "The project and its data have been removed.",
+        });
+        navigate("/");
+      } else {
+        toast({
+          title: "Unable to delete project",
+          description: "Please try again.",
+          variant: "destructive",
+        });
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div className="p-8 max-w-2xl mx-auto space-y-8">
       {/* Header */}
@@ -118,10 +142,10 @@ export default function ProjectSettings() {
         <Button
           variant="outline"
           size="sm"
-          onClick={() => navigate("/dashboard")}
+          onClick={() => navigate("/tasks")}
         >
           <ArrowLeft className="h-4 w-4 mr-2" />
-          Back to Dashboard
+          Back to Tasks
         </Button>
         <div className="space-y-1">
           <h1 className="text-3xl font-bold text-foreground flex items-center space-x-2">
@@ -207,17 +231,49 @@ export default function ProjectSettings() {
             </div>
 
             {/* Actions */}
-            <div className="flex justify-end space-x-4">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => navigate("/dashboard")}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={loading}>
-                {loading ? "Updating..." : "Update Project"}
-              </Button>
+            <div className="flex flex-col space-y-4">
+              <div className="flex justify-end space-x-4">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => navigate("/tasks")}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={loading}>
+                  {loading ? "Updating..." : "Update Project"}
+                </Button>
+              </div>
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    className="w-full justify-center"
+                  >
+                    <Trash2 className="mr-2 h-4 w-4" />
+                    Delete Project
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Delete Project</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      This will permanently remove this project and all related data. This action cannot be undone.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction
+                      className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                      onClick={handleDelete}
+                      disabled={loading}
+                    >
+                      {loading ? "Deleting..." : "Delete"}
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
             </div>
           </form>
         </CardContent>

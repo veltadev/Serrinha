@@ -3,27 +3,19 @@ import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useProject } from "@/contexts/ProjectContext";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/contexts/AuthContext";
 import { 
-  BarChart3, 
-  CheckSquare, 
-  DollarSign, 
-  FileText, 
-  Flag, 
-  Home, 
   Settings, 
   Sprout, 
-  Users,
-  ArrowLeft
+  ArrowLeft,
+  GanttChartSquare,
+  CalendarClock,
+  LogOut
 } from "lucide-react";
 
 const navItems = [
-  { to: "/dashboard", icon: Home, label: "Dashboard" },
-  { to: "/tasks", icon: CheckSquare, label: "Tasks" },
-  { to: "/milestones", icon: Flag, label: "Milestones" },
-  { to: "/budget", icon: DollarSign, label: "Budget" },
-  { to: "/documents", icon: FileText, label: "Documents" },
-  { to: "/contacts", icon: Users, label: "Contacts" },
-  { to: "/analytics", icon: BarChart3, label: "Analytics" },
+  { to: "/tasks", icon: GanttChartSquare, label: "Tasks" },
+  { to: "/timeline", icon: CalendarClock, label: "Timeline" },
 ];
 
 interface LayoutProps {
@@ -32,6 +24,7 @@ interface LayoutProps {
 
 export function Layout({ children }: LayoutProps) {
   const { currentProject, setCurrentProject } = useProject();
+  const { signOut, user } = useAuth();
   const navigate = useNavigate();
 
   if (!currentProject) {
@@ -60,18 +53,33 @@ export function Layout({ children }: LayoutProps) {
               <div>
                 <h1 className="font-bold text-foreground">{currentProject.name}</h1>
                 <p className="text-sm text-muted-foreground">
-                  {currentProject.description || "Farm development project"}
+                  {currentProject.description || "Serrinha estate project"}
                 </p>
               </div>
             </div>
           </div>
           
-          <Button variant="outline" size="sm" asChild>
-            <NavLink to="/settings">
-              <Settings className="mr-2 h-4 w-4" />
-              Project Settings
-            </NavLink>
-          </Button>
+          <div className="flex items-center space-x-3">
+            <Button variant="outline" size="sm" asChild>
+              <NavLink to="/settings">
+                <Settings className="mr-2 h-4 w-4" />
+                Project Settings
+              </NavLink>
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={async () => {
+                await signOut();
+                setCurrentProject(null);
+                navigate("/login");
+              }}
+              className="gap-2"
+            >
+              <LogOut className="h-4 w-4" />
+              <span className="hidden sm:inline">{user?.email ? "Sign out" : "Exit"}</span>
+            </Button>
+          </div>
         </div>
       </header>
 

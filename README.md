@@ -60,6 +60,21 @@ This project is built with:
 - shadcn-ui
 - Tailwind CSS
 
+## What does the app do now?
+
+- Create Serrinha projects with name, description, and optional timeline fields.
+- Edit an existing project from the Project Settings screen.
+- Add project tasks, set owners, dates, dependencies, and priorities.
+- View and edit every task from a consolidated list.
+- Visualize scheduled work on a single Gantt chart (tasks appear once start & due dates are set).
+
+Add a `.env` (or `.env.local`) file with the Supabase credentials before running `npm run dev`:
+
+```
+VITE_SUPABASE_URL=https://<project>.supabase.co
+VITE_SUPABASE_ANON_KEY=...
+```
+
 ## How can I deploy this project?
 
 Simply open [Lovable](https://lovable.dev/projects/8e1e5b14-33ad-40e0-9a41-510277eaf4db) and click on Share -> Publish.
@@ -71,3 +86,18 @@ Yes, you can!
 To connect a domain, navigate to Project > Settings > Domains and click Connect Domain.
 
 Read more here: [Setting up a custom domain](https://docs.lovable.dev/features/custom-domain#custom-domain)
+
+## Exporting the Supabase data model
+
+Use the Python helper in `scripts/export_supabase_data_model.py` to snapshot your Supabase metadata (tables, views, enums, foreign keys and functions).
+
+1. Install the only dependency: `pip install requests`.
+2. Provide your project URL and service role key via environment variables or flags:
+
+   ```sh
+   SUPABASE_URL=https://<project>.supabase.co \
+   SUPABASE_SERVICE_ROLE_KEY=<service-role-key> \
+   python scripts/export_supabase_data_model.py --output supabase_data_model.json
+   ```
+
+The script writes a JSON file containing the metadata as returned by the Supabase `pg_meta` endpoints. Use a service role key because the metadata endpoints require elevated permissions.

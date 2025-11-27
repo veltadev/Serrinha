@@ -346,14 +346,16 @@ export type Database = {
       }
       tasks: {
         Row: {
+          auto_schedule: boolean
           category: string | null
           completion_date: string | null
           created_at: string
-          depends_on_id: string | null
           description: string | null
+          duration_days: number
           due_date: string | null
           id: string
           owner: string | null
+          phase: string | null
           priority: Database["public"]["Enums"]["task_priority"]
           project_id: string
           start_date: string | null
@@ -362,14 +364,16 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          auto_schedule?: boolean
           category?: string | null
           completion_date?: string | null
           created_at?: string
-          depends_on_id?: string | null
           description?: string | null
+          duration_days?: number
           due_date?: string | null
           id?: string
           owner?: string | null
+          phase?: string | null
           priority?: Database["public"]["Enums"]["task_priority"]
           project_id: string
           start_date?: string | null
@@ -378,14 +382,16 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          auto_schedule?: boolean
           category?: string | null
           completion_date?: string | null
           created_at?: string
-          depends_on_id?: string | null
           description?: string | null
+          duration_days?: number
           due_date?: string | null
           id?: string
           owner?: string | null
+          phase?: string | null
           priority?: Database["public"]["Enums"]["task_priority"]
           project_id?: string
           start_date?: string | null
@@ -394,13 +400,6 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
-          {
-            foreignKeyName: "tasks_depends_on_id_fkey"
-            columns: ["depends_on_id"]
-            isOneToOne: false
-            referencedRelation: "tasks"
-            referencedColumns: ["id"]
-          },
           {
             foreignKeyName: "tasks_project_id_fkey"
             columns: ["project_id"]
@@ -414,6 +413,42 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_project_progress"
             referencedColumns: ["project_id"]
+          },
+        ]
+      }
+      task_dependencies: {
+        Row: {
+          created_at: string
+          depends_on_id: string
+          id: string
+          task_id: string
+        }
+        Insert: {
+          created_at?: string
+          depends_on_id: string
+          id?: string
+          task_id: string
+        }
+        Update: {
+          created_at?: string
+          depends_on_id?: string
+          id?: string
+          task_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "task_dependencies_depends_on_id_fkey"
+            columns: ["depends_on_id"]
+            isOneToOne: false
+            referencedRelation: "tasks"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "task_dependencies_task_id_fkey"
+            columns: ["task_id"]
+            isOneToOne: false
+            referencedRelation: "tasks"
+            referencedColumns: ["id"]
           },
         ]
       }
